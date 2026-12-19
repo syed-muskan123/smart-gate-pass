@@ -1,0 +1,342 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // 1. Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Hardened Global Primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'syedmuskan126@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isVerifiedUser() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function getUserRole() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role;
+    }
+
+    function hasUserDoc() {
+      return exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function isFaculty() {
+      return isAdmin() || (isVerifiedUser() && hasUserDoc() && getUserRole() == 'faculty');
+    }
+
+    function isSecurity() {
+      return isAdmin() || (isVerifiedUser() && hasUserDoc() && getUserRole() == 'security');
+    }
+
+    function isStaffOrAdmin() {
+      return isFaculty() || isSecurity();
+    }
+
+    // 3. Entity Validation Blueprints
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'role', 'name', 'email', 'department', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'uid', 'role', 'name', 'email', 'avatarUrl', 'department',
+          'rollNumber', 'yearOfStudy', 'parentName', 'parentContact', 'hostelBlock',
+          'designation', 'facultyCode', 'badgeNumber', 'gatePost',
+          'createdAt', 'updatedAt'
+        ])
+        && data.uid == userId
+        && isValidId(data.uid)
+        && data.role in ['student', 'faculty', 'security']
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && data.department is string && data.department.size() >= 1 && data.department.size() <= 120
+        && (!('avatarUrl' in data) || (data.avatarUrl is string && data.avatarUrl.size() <= 500))
+        && (!('rollNumber' in data) || (data.rollNumber is string && data.rollNumber.size() <= 32))
+        && (!('yearOfStudy' in data) || (data.yearOfStudy is string && data.yearOfStudy.size() <= 32))
+        && (!('parentName' in data) || (data.parentName is string && data.parentName.size() <= 120))
+        && (!('parentContact' in data) || (data.parentContact is string && data.parentContact.size() <= 32))
+        && (!('hostelBlock' in data) || (data.hostelBlock is string && data.hostelBlock.size() <= 120))
+        && (!('designation' in data) || (data.designation is string && data.designation.size() <= 120))
+        && (!('facultyCode' in data) || (data.facultyCode is string && data.facultyCode.size() <= 32))
+        && (!('badgeNumber' in data) || (data.badgeNumber is string && data.badgeNumber.size() <= 32))
+        && (!('gatePost' in data) || (data.gatePost is string && data.gatePost.size() <= 120))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidGatePass(data) {
+      return data.keys().hasAll([
+          'id', 'studentUid', 'studentName', 'rollNumber', 'department', 'yearOfStudy',
+          'reasonCategory', 'reasonDisplay', 'dateOfLeaving', 'departureTime',
+          'parentContact', 'status', 'submittedAt', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'passId', 'verificationToken', 'studentUid', 'studentName', 'rollNumber',
+          'department', 'yearOfStudy', 'reasonCategory', 'customReason', 'reasonDisplay',
+          'dateOfLeaving', 'departureTime', 'parentContact', 'status', 'submittedAt',
+          'createdAt', 'updatedAt', 'reviewedByUid', 'reviewedByName',
+          'reviewedByDesignation', 'reviewedByDepartment', 'reviewedAt', 'facultyRemarks',
+          'exitedAt', 'verifiedBySecurityUid', 'verifiedBySecurityName', 'verifiedGatePost'
+        ])
+        && data.id is string && data.id.size() >= 3 && data.id.size() <= 64 && data.id.matches('^[a-zA-Z0-9_\\-]+$')
+        && isValidId(data.studentUid)
+        && data.studentName is string && data.studentName.size() >= 1 && data.studentName.size() <= 120
+        && data.rollNumber is string && data.rollNumber.size() >= 1 && data.rollNumber.size() <= 32
+        && data.department is string && data.department.size() >= 1 && data.department.size() <= 120
+        && data.yearOfStudy is string && data.yearOfStudy.size() >= 1 && data.yearOfStudy.size() <= 32
+        && data.reasonCategory in ['Going Home', 'Personal Work', 'Medical', 'Family Emergency', 'Other']
+        && (!('customReason' in data) || (data.customReason is string && data.customReason.size() <= 240))
+        && data.reasonDisplay is string && data.reasonDisplay.size() >= 1 && data.reasonDisplay.size() <= 280
+        && data.dateOfLeaving is string && data.dateOfLeaving.size() == 10 && data.dateOfLeaving.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.departureTime is string && data.departureTime.size() == 5 && data.departureTime.matches('^[0-9]{2}:[0-9]{2}$')
+        && data.parentContact is string && data.parentContact.size() >= 10 && data.parentContact.size() <= 32
+        && data.status in ['Pending', 'Approved', 'Rejected', 'Exited']
+        && (!('passId' in data) || (data.passId is string && data.passId.size() <= 64 && data.passId.matches('^GP-[0-9]{4}-[0-9]+$')))
+        && (!('verificationToken' in data) || (data.verificationToken is string && data.verificationToken.size() <= 32 && data.verificationToken.matches('^SGP-[A-Z0-9]+$')))
+        && (!('reviewedByUid' in data) || (data.reviewedByUid is string && data.reviewedByUid.size() <= 128))
+        && (!('reviewedByName' in data) || (data.reviewedByName is string && data.reviewedByName.size() <= 120))
+        && (!('reviewedByDesignation' in data) || (data.reviewedByDesignation is string && data.reviewedByDesignation.size() <= 120))
+        && (!('reviewedByDepartment' in data) || (data.reviewedByDepartment is string && data.reviewedByDepartment.size() <= 120))
+        && (!('reviewedAt' in data) || data.reviewedAt is timestamp)
+        && (!('facultyRemarks' in data) || (data.facultyRemarks is string && data.facultyRemarks.size() <= 300))
+        && (!('exitedAt' in data) || data.exitedAt is timestamp)
+        && (!('verifiedBySecurityUid' in data) || (data.verifiedBySecurityUid is string && data.verifiedBySecurityUid.size() <= 128))
+        && (!('verifiedBySecurityName' in data) || (data.verifiedBySecurityName is string && data.verifiedBySecurityName.size() <= 120))
+        && (!('verifiedGatePost' in data) || (data.verifiedGatePost is string && data.verifiedGatePost.size() <= 120))
+        && data.submittedAt is timestamp
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll(['id', 'targetRole', 'createdByUid', 'title', 'message', 'createdAt', 'read', 'type'])
+        && data.keys().hasOnly([
+          'id', 'targetRole', 'targetUid', 'createdByUid', 'title', 'message',
+          'createdAt', 'read', 'relatedRequestId', 'type', 'isParentDemo'
+        ])
+        && isValidId(data.id)
+        && data.targetRole in ['student', 'faculty', 'security', 'parent_demo']
+        && (!('targetUid' in data) || (data.targetUid is string && data.targetUid.size() <= 128))
+        && isValidId(data.createdByUid)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 140
+        && data.message is string && data.message.size() >= 1 && data.message.size() <= 600
+        && data.createdAt is timestamp
+        && data.read is bool
+        && (!('relatedRequestId' in data) || (data.relatedRequestId is string && data.relatedRequestId.size() <= 64))
+        && data.type in ['info', 'success', 'warning', 'error']
+        && (!('isParentDemo' in data) || data.isParentDemo is bool);
+    }
+
+    // 4. Connection Test Document (Startup check)
+    match /test/connection {
+      allow get: if isSignedIn();
+    }
+
+    // 5. Admins Collection (Bootstrapped Admin Only)
+    match /admins/{adminUid} {
+      allow get: if isOwner(adminUid) || isAdmin();
+      allow list: if isAdmin();
+      allow create, update, delete: if isAdmin() && isValidId(adminUid);
+    }
+
+    // 6. User Profiles (PII Isolated)
+    match /users/{userId} {
+      allow get: if isOwner(userId) || isAdmin();
+      allow list: if isAdmin();
+
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (isOwner(userId) && incoming().role == 'student') ||
+          isAdmin()
+        );
+
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            isOwner(userId)
+            && incoming().role == existing().role
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'avatarUrl', 'department', 'rollNumber', 'yearOfStudy',
+              'parentName', 'parentContact', 'hostelBlock', 'updatedAt'
+            ])
+          ) ||
+          (
+            isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'role', 'name', 'avatarUrl', 'department', 'rollNumber', 'yearOfStudy',
+              'parentName', 'parentContact', 'hostelBlock', 'designation',
+              'facultyCode', 'badgeNumber', 'gatePost', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    // 7. Gate Pass Requests (Strict State Machine + Role-Based Updates)
+    match /gatePasses/{requestId} {
+      allow get: if isVerifiedUser()
+        && isValidId(requestId)
+        && (existing().studentUid == request.auth.uid || isStaffOrAdmin());
+
+      allow list: if isVerifiedUser()
+        && (existing().studentUid == request.auth.uid || isStaffOrAdmin());
+
+      allow create: if isVerifiedUser()
+        && isValidId(requestId)
+        && isValidGatePass(incoming())
+        && incoming().id == requestId
+        && (
+          (
+            incoming().studentUid == request.auth.uid
+            && incoming().status == 'Pending'
+            && incoming().submittedAt == request.time
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time
+            && !('passId' in incoming())
+            && !('verificationToken' in incoming())
+            && !('reviewedByUid' in incoming())
+            && !('exitedAt' in incoming())
+          ) ||
+          (
+            isAdmin()
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time
+          )
+        );
+
+      allow update: if isVerifiedUser()
+        && isValidId(requestId)
+        && isValidGatePass(incoming())
+        && incoming().id == existing().id
+        && incoming().studentUid == existing().studentUid
+        && incoming().submittedAt == existing().submittedAt
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action 1: Faculty Approval (Pending -> Approved)
+          (
+            isFaculty()
+            && existing().status == 'Pending'
+            && incoming().status == 'Approved'
+            && incoming().reviewedAt == request.time
+            && incoming().reviewedByUid == request.auth.uid
+            && ('passId' in incoming())
+            && ('verificationToken' in incoming())
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'passId', 'verificationToken', 'reviewedByUid',
+              'reviewedByName', 'reviewedByDesignation', 'reviewedByDepartment',
+              'reviewedAt', 'facultyRemarks', 'updatedAt'
+            ])
+          ) ||
+          // Action 2: Faculty Rejection (Pending -> Rejected - terminal)
+          (
+            isFaculty()
+            && existing().status == 'Pending'
+            && incoming().status == 'Rejected'
+            && incoming().reviewedAt == request.time
+            && incoming().reviewedByUid == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'reviewedByUid', 'reviewedByName',
+              'reviewedByDesignation', 'reviewedByDepartment',
+              'reviewedAt', 'facultyRemarks', 'updatedAt'
+            ])
+          ) ||
+          // Action 3: Security Exit Confirmation (Approved -> Exited - terminal)
+          (
+            isSecurity()
+            && existing().status == 'Approved'
+            && incoming().status == 'Exited'
+            && incoming().exitedAt == request.time
+            && incoming().verifiedBySecurityUid == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'exitedAt', 'verifiedBySecurityUid',
+              'verifiedBySecurityName', 'verifiedGatePost', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isAdmin() && isValidId(requestId);
+    }
+
+    // 8. Notifications Collection
+    match /notifications/{notificationId} {
+      allow get: if isVerifiedUser()
+        && isValidId(notificationId)
+        && (
+          existing().targetUid == request.auth.uid ||
+          (existing().targetRole == 'faculty' && isFaculty()) ||
+          (existing().targetRole == 'security' && isSecurity()) ||
+          isAdmin()
+        );
+
+      allow list: if isVerifiedUser()
+        && (
+          existing().targetUid == request.auth.uid ||
+          (existing().targetRole == 'faculty' && isFaculty()) ||
+          (existing().targetRole == 'security' && isSecurity()) ||
+          isAdmin()
+        );
+
+      allow create: if isVerifiedUser()
+        && isValidId(notificationId)
+        && isValidNotification(incoming())
+        && incoming().id == notificationId
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time;
+
+      allow update: if isVerifiedUser()
+        && isValidId(notificationId)
+        && isValidNotification(incoming())
+        && incoming().id == existing().id
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['read'])
+        && (
+          existing().targetUid == request.auth.uid ||
+          (existing().targetRole == 'faculty' && isFaculty()) ||
+          (existing().targetRole == 'security' && isSecurity()) ||
+          isAdmin()
+        );
+
+      allow delete: if isAdmin() && isValidId(notificationId);
+    }
+  }
+}

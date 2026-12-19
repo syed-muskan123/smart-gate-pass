@@ -1,0 +1,10 @@
+{
+  "name": "Smart Gate Pass",
+  "description": "A modern digital college gate pass management system for student leave requests, faculty approvals, and security QR verification.",
+  "requestFramePermissions": [
+    "camera"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
